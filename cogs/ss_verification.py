@@ -324,7 +324,7 @@ class SSVerificationCog(commands.Cog, name="SS Verification"):
         if message.channel.id != int(cfg["channel_id"]):
             return
 
-        images = [att for att in message.attachments if is_image_attachment(att)]
+        images = [att for att in message.attachments if is_image_attachment(att)][:4]
         if not images:
             return
 
@@ -332,9 +332,31 @@ class SSVerificationCog(commands.Cog, name="SS Verification"):
         if member is None:
             return
 
-        for att in images[:4]:
+        links = " ".join(f"[image{idx}]({att.url})" for idx, att in enumerate(images, start=1))
+        verifying_embed = make_embed(
+            "Verifying",
+            f"verifying your {links}",
+            color=COLOR_INFO,
+        )
+        status_msg: discord.Message | None = None
+        try:
+            status_msg = await message.reply(embed=verifying_embed, mention_author=True)
+        except discord.HTTPException:
+            pass
+
+        result_lines: list[str] = []
+        last_count = 0
+        required = int(cfg.get("required_count") or 4)
+        role_granted = False
+        any_verified = False
+        any_rejected = False
+        any_pending = False
+
+        for idx, att in enumerate(images, start=1):
+            label = f"[image{idx}]({att.url})"
             if att.size > 15 * 1024 * 1024:
-                await message.reply(embed=error_embed("File Too Large", f"`{att.filename}` exceeds 15 MB."), mention_author=True)
+                result_lines.append(f"❌ {label} — Rejected (file exceeds 15 MB)")
+                any_rejected = True
                 continue
             raw = await att.read()
             result = await self.evaluate_and_record(
@@ -346,7 +368,59 @@ class SSVerificationCog(commands.Cog, name="SS Verification"):
                 message_id=message.id,
             )
             await self._send_staff_log(message.guild, member, result, att.url)
-            await self._reply_outcome(message, member, result, cfg)
+            last_count = result["count"]
+            required = result["required"]
+            if result["role_granted"]:
+                role_granted = True
+
+            outcome = result["outcome"]
+            if outcome == "verified":
+                any_verified = True
+                result_lines.append(f"✅ {label} — Verified")
+            elif outcome == "pending":
+                any_pending = True
+                result_lines.append(f"⚠️ {label} — Sent for staff review")
+            else:
+                any_rejected = True
+                result_lines.append(f"❌ {label} — Rejected")
+
+        role_id = cfg.get("reward_role_id")
+        if role_granted and role_id:
+            footer_line = f"\n\n🎉 **Role granted!** You received <@&{role_id}> (`{last_count}/{required}`)."
+        elif last_count >= required:
+            footer_line = f"\n\n✅ You have completed all `{required}/{required}` screenshots!"
+        else:
+            remaining = max(0, required - last_count)
+            footer_line = f"\n\nProgress: `{last_count}/{required}` — send **{remaining}** more screenshot(s) to get the role."
+
+        if any_verified and not any_rejected and not any_pending:
+            color = discord.Color.green()
+            title = "Verified"
+        elif any_pending and not any_rejected:
+            color = discord.Color.orange()
+            title = "Review Pending"
+        elif any_rejected and not any_verified and not any_pending:
+            color = discord.Color.red()
+            title = "Rejected"
+        else:
+            color = COLOR_PRIMARY
+            title = "Verification Result"
+
+        final_embed = make_embed(
+            title,
+            "\n".join(result_lines) + footer_line,
+            color=color,
+        )
+        if status_msg is not None:
+            try:
+                await status_msg.edit(embed=final_embed)
+            except discord.HTTPException:
+                pass
+        else:
+            try:
+                await message.reply(embed=final_embed, mention_author=True)
+            except discord.HTTPException:
+                pass
 
     async def _reply_outcome(
         self,

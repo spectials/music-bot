@@ -257,10 +257,11 @@ class MusicCog(commands.Cog, name="Music"):
 
     def _yt_dlp_base_opts(self) -> dict[str, Any]:
         opts: dict[str, Any] = {
-            "format": "bestaudio/best",
+            "format": "bestaudio[ext=webm]/bestaudio[ext=m4a]/bestaudio/best",
             "quiet": True,
             "no_warnings": True,
             "source_address": "0.0.0.0",
+            "ignoreerrors": False,
         }
         import os
         cookies_path = os.getenv("YTDLP_COOKIES_FILE", "cookies.txt").strip() or "cookies.txt"
@@ -283,15 +284,20 @@ class MusicCog(commands.Cog, name="Music"):
             "noplaylist": limit > 1,
         })
 
-        def _run(target: str) -> dict[str, Any]:
-            with yt_dlp.YoutubeDL(opts) as ydl:
+        def _run(target: str, run_opts: dict[str, Any] | None = None) -> dict[str, Any]:
+            with yt_dlp.YoutubeDL(run_opts or opts) as ydl:
                 return ydl.extract_info(target, download=False)
 
         try:
             info = await asyncio.to_thread(_run, search_target)
         except Exception as exc:
             err_text = str(exc).lower()
-            if not is_url and ("sign in to confirm" in err_text or "not a bot" in err_text):
+            if "requested format is not available" in err_text:
+                fallback_opts = dict(opts)
+                fallback_opts["format"] = "best/bestaudio"
+                fallback_opts["extractor_args"] = {"youtube": {"player_client": ["android", "tv", "web"]}}
+                info = await asyncio.to_thread(_run, search_target, fallback_opts)
+            elif not is_url and ("sign in to confirm" in err_text or "not a bot" in err_text):
                 self.bot.logger.warning("YouTube blocked request for '%s'; falling back to SoundCloud search.", query)
                 info = await asyncio.to_thread(_run, f"scsearch{limit}:{query}")
             else:
