@@ -1770,15 +1770,47 @@ class Music(commands.Cog):
         return e, pages, page
 
     async def autoplay_pick(self, prev, p):
-        try:
-            results = await search_tracks(f"{prev.title} {prev.uploader} similar songs", self.bot.user, 6)
-        except MusicError:
-            return None
-        seen = {t.webpage_url for t in p.history} | {prev.webpage_url}
-        for t in results:
-            if t.webpage_url not in seen:
+        import re as _re
+        def _norm(s: str) -> str:
+            s = (s or "").lower()
+            s = _re.sub(r"[\(\[\{][^\)\]\}]*[\)\]\}]", " ", s)
+            s = _re.sub(r"[^a-z0-9 ]+", " ", s)
+            return " ".join(s.split())
+
+        def _is_variant(title: str, blocked_titles: set[str]) -> bool:
+            tl = (title or "").lower()
+            bad_words = ("slowed", "reverb", "sped up", "speed up", "nightcore", "8d audio", "8d ", "bass boosted", "chipmunk", "pitch")
+            if any(w in tl for w in bad_words):
+                return True
+            nt = _norm(title)
+            if not nt or nt in blocked_titles:
+                return True
+            nt_words = set(nt.split())
+            for bt in blocked_titles:
+                bt_words = set(bt.split())
+                if bt_words and len(nt_words & bt_words) / max(1, min(len(nt_words), len(bt_words))) >= 0.7:
+                    return True
+            return False
+
+        seen_urls = {t.webpage_url for t in p.history} | {prev.webpage_url}
+        blocked_titles = {_norm(t.title) for t in p.history if _norm(t.title)}
+        if _norm(prev.title):
+            blocked_titles.add(_norm(prev.title))
+
+        artist = (prev.uploader or "").replace(" - Topic", "").replace("VEVO", "").strip()
+        queries = [f"{artist} best songs", f"{artist} playlist mix"] if artist else [f"{prev.title} radio mix"]
+        for q in queries:
+            try:
+                results = await search_tracks(q, self.bot.user, 10)
+            except MusicError:
+                continue
+            for t in results:
+                if t.webpage_url in seen_urls:
+                    continue
+                if _is_variant(t.title, blocked_titles):
+                    continue
                 return t
-        return results[0] if results else None
+        return None
 
     def np_embed(self, p, title="🎶 Now Playing"):
         t = p.current
@@ -5096,6 +5128,10 @@ async def setup_hook():
         await bot.load_extension("cogs.ss_verification")
     except Exception as e:
         print("[ss_verification] could not load:", repr(e))
+    try:
+        await bot.load_extension("cogs.tickets")
+    except Exception as e:
+        print("[tickets] could not load:", repr(e))
     await lavalink_connect()
     if not lavalink_watch.is_running():
         lavalink_watch.start()
