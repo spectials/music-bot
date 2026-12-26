@@ -5090,7 +5090,8 @@ async def setup_hook():
                 ss_phash_max_distance=int(os.getenv("SS_PHASH_MAX_DISTANCE", "6")),
             )
         if not hasattr(bot, "db"):
-            bot.db = Database(os.getenv("DATABASE_PATH", "data/nexus.db"))
+            from pathlib import Path
+            bot.db = Database(Path(os.getenv("DATABASE_PATH", "data/nexus.db")))
             await bot.db.connect()
         await bot.load_extension("cogs.ss_verification")
     except Exception as e:
