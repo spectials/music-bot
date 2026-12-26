@@ -293,10 +293,26 @@ class MusicCog(commands.Cog, name="Music"):
         except Exception as exc:
             err_text = str(exc).lower()
             if "requested format is not available" in err_text:
-                fallback_opts = dict(opts)
-                fallback_opts["format"] = "best/bestaudio"
-                fallback_opts["extractor_args"] = {"youtube": {"player_client": ["android", "tv", "web"]}}
-                info = await asyncio.to_thread(_run, search_target, fallback_opts)
+                fallback_opts = {
+                    "format": "bestaudio/best/18/worstaudio/worst",
+                    "quiet": True,
+                    "no_warnings": True,
+                    "source_address": "0.0.0.0",
+                    "default_search": "ytsearch",
+                    "skip_download": True,
+                    "noplaylist": limit > 1,
+                    "extractor_args": {"youtube": {"player_client": ["ios", "android", "mweb"]}},
+                }
+                if opts.get("cookiefile"):
+                    fallback_opts["cookiefile"] = opts["cookiefile"]
+                try:
+                    info = await asyncio.to_thread(_run, search_target, fallback_opts)
+                except Exception:
+                    if not is_url:
+                        self.bot.logger.warning("YouTube formats unavailable for '%s'; falling back to SoundCloud search.", query)
+                        info = await asyncio.to_thread(_run, f"scsearch{limit}:{query}", fallback_opts)
+                    else:
+                        raise
             elif not is_url and ("sign in to confirm" in err_text or "not a bot" in err_text):
                 self.bot.logger.warning("YouTube blocked request for '%s'; falling back to SoundCloud search.", query)
                 info = await asyncio.to_thread(_run, f"scsearch{limit}:{query}")
