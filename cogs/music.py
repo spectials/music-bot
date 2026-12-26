@@ -257,11 +257,12 @@ class MusicCog(commands.Cog, name="Music"):
 
     def _yt_dlp_base_opts(self) -> dict[str, Any]:
         opts: dict[str, Any] = {
-            "format": "bestaudio[ext=webm]/bestaudio[ext=m4a]/bestaudio/best",
+            "format": "251/140/250/249/139/bestaudio[ext=webm]/bestaudio[ext=m4a]/bestaudio/best",
             "quiet": True,
             "no_warnings": True,
             "source_address": "0.0.0.0",
             "ignoreerrors": False,
+            "extractor_args": {"youtube": {"player_client": ["visionos", "android", "web"]}},
         }
         import os
         cookies_path = os.getenv("YTDLP_COOKIES_FILE", "cookies.txt").strip() or "cookies.txt"
