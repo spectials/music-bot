@@ -1,10 +1,6 @@
-discord.py[voice]>=2.7.1; sys_platform != "android"
-# Termux supplies PyNaCl as a native package newer than discord.py's voice extra allows.
-discord.py>=2.7.1; sys_platform == "android"
-PyNaCl>=1.5.0; sys_platform == "android"
-davey>=0.1.0; sys_platform == "android"
+discord.py>=2.7.1
+wavelink>=3.5.2
+python-dotenv
+aiohttp
+pillow
 aiosqlite>=0.20.0
-aiohttp>=3.9.0
-Pillow>=10.0.0
-yt-dlp>=2024.10.0
-pytest>=8.0.0
