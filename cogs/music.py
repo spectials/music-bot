@@ -255,6 +255,19 @@ class MusicCog(commands.Cog, name="Music"):
             return f"`{self.bot.config.ffmpeg_path}` is not installed on this device (`apt install ffmpeg` / `pkg install ffmpeg`)."
         return None
 
+    def _yt_dlp_base_opts(self) -> dict[str, Any]:
+        opts: dict[str, Any] = {
+            "format": "bestaudio/best",
+            "quiet": True,
+            "no_warnings": True,
+            "source_address": "0.0.0.0",
+        }
+        import os
+        cookies_path = os.getenv("YTDLP_COOKIES_FILE", "cookies.txt").strip() or "cookies.txt"
+        if os.path.isfile(cookies_path):
+            opts["cookiefile"] = cookies_path
+        return opts
+
     async def _extract_tracks(self, query: str, requester_id: int, limit: int = 1) -> list[Track]:
         if yt_dlp is None:
             raise RuntimeError("yt-dlp is not installed.")
@@ -262,22 +275,27 @@ class MusicCog(commands.Cog, name="Music"):
         is_url = query.startswith(("http://", "https://"))
         search_target = query if is_url else f"ytsearch{limit}:{query}"
 
-        opts = {
-            "format": "bestaudio/best",
-            "quiet": True,
-            "no_warnings": True,
+        opts = self._yt_dlp_base_opts()
+        opts.update({
             "default_search": "ytsearch",
             "extract_flat": "in_playlist" if is_url and limit == 1 else False,
             "skip_download": True,
             "noplaylist": limit > 1,
-            "source_address": "0.0.0.0",
-        }
+        })
 
-        def _run() -> dict[str, Any]:
+        def _run(target: str) -> dict[str, Any]:
             with yt_dlp.YoutubeDL(opts) as ydl:
-                return ydl.extract_info(search_target, download=False)
+                return ydl.extract_info(target, download=False)
 
-        info = await asyncio.to_thread(_run)
+        try:
+            info = await asyncio.to_thread(_run, search_target)
+        except Exception as exc:
+            err_text = str(exc).lower()
+            if not is_url and ("sign in to confirm" in err_text or "not a bot" in err_text):
+                self.bot.logger.warning("YouTube blocked request for '%s'; falling back to SoundCloud search.", query)
+                info = await asyncio.to_thread(_run, f"scsearch{limit}:{query}")
+            else:
+                raise
         if not info:
             return []
 
@@ -309,13 +327,11 @@ class MusicCog(commands.Cog, name="Music"):
             return track.stream_url
         if yt_dlp is None:
             raise RuntimeError("yt-dlp is not installed.")
-        opts = {
-            "format": "bestaudio/best",
-            "quiet": True,
-            "no_warnings": True,
+        opts = self._yt_dlp_base_opts()
+        opts.update({
             "noplaylist": True,
             "skip_download": True,
-        }
+        })
 
         def _run() -> dict[str, Any]:
             with yt_dlp.YoutubeDL(opts) as ydl:
