@@ -9,6 +9,7 @@ lavalink:
     # YouTube support comes from this plugin (the built-in YouTube source is deprecated).
     # Check https://github.com/lavalink-devs/youtube-source/releases for a newer version.
     - dependency: "dev.lavalink.youtube:youtube-plugin:1.18.2"
+      repository: "https://maven.lavalink.dev/releases"
       snapshot: false
     # Spotify / Deezer / Apple Music link & search support (LavaSrc):
     - dependency: "com.github.topi314.lavasrc:lavasrc-plugin:4.8.3"
@@ -50,11 +51,8 @@ lavalink:
 plugins:
   lavasrc:
     providers:
-      # SoundCloud first (works out of the box with no login/ARL).
-      # To use Deezer audio instead, uncomment dzisrc/dzsearch below, set sources.deezer: true, and paste your Deezer ARL cookie.
-      # - "dzisrc:%ISRC%"
-      # - "dzsearch:%QUERY%"
-      - "scsearch:%QUERY%"
+      # Spotify metadata -> background audio from YouTube Music / YouTube (with OAuth below).
+      - "ytsearch:\"%ISRC%\""
       - "ytmsearch:%QUERY%"
       - "ytsearch:%QUERY%"
     sources:
@@ -70,22 +68,24 @@ plugins:
       albumLoadLimit: 6
       resolveArtistsInSearch: true
       localFiles: false
-    deezer:
-      arl: "YOUR_DEEZER_ARL_COOKIE_HERE"
-      formats: ["FLAC", "MP3_320", "MP3_256", "MP3_128", "AAC_64"]
 
   youtube:
     enabled: true
+    oauth:
+      enabled: true
+      # After first Lavalink boot + google.com/device login, paste your refreshToken below and uncomment:
+      # refreshToken: "YOUR_REFRESH_TOKEN"
     allowSearch: true
     allowDirectVideoIds: true
     allowDirectPlaylistIds: true
     clients:        # tried in this order
       - MUSIC
       - ANDROID_VR
+      - IOS
+      - MWEB
       - WEB
       - WEBEMBEDDED
-    # If YouTube starts blocking your server ("sign in to confirm you're not a bot"), see the
-    # youtube-source README for the optional `oauth:` and `pot:` settings (use a burner Google account for oauth).
+      - TV
 
 metrics:
   prometheus:

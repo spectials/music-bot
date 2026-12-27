@@ -184,7 +184,7 @@ OWNER_IDS = {int(x) for x in re.findall(r"\d+", os.getenv("OWNER_IDS", ""))}
 LAVALINK_URI = os.getenv("LAVALINK_URI", "http://127.0.0.1:2333")
 LAVALINK_PASSWORD = os.getenv("LAVALINK_PASSWORD", "youshallnotpass")
 LAVALINK_SEARCH = os.getenv("LAVALINK_SEARCH", "spsearch")  # search prefix for plain song names
-LAVALINK_FALLBACK = os.getenv("LAVALINK_SEARCH_FALLBACK", "scsearch")  # used when the first search finds nothing ("" = off)
+LAVALINK_FALLBACK = os.getenv("LAVALINK_SEARCH_FALLBACK", "")  # used when the first search finds nothing ("" = off)
 COLOR = 0x2B2D31  # neutral dark like the video (the embed bar blends into the background)
 HELP_EMOJI = "<:info:1560262940664406156>"  # help title emoji
 BRAND = "Z7 Esports"  # help panel name
@@ -776,7 +776,7 @@ async def ll_health(node):
         return "down", ["not connected"]
     t0 = time.monotonic()
     try:
-        stats = await asyncio.wait_for(node.send("GET", path="/v4/stats"), 6)
+        stats = await asyncio.wait_for(node.send("GET", path="v4/stats"), 6)
     except Exception:
         return "bad", ["the server does not answer"]
     _, problems = ll_judge(stats, (time.monotonic() - t0) * 1000)
