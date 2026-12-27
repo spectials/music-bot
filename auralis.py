@@ -183,8 +183,8 @@ OWNER_IDS = {int(x) for x in re.findall(r"\d+", os.getenv("OWNER_IDS", ""))}
 # ---- Lavalink (the audio server that does all searching + streaming) ----
 LAVALINK_URI = os.getenv("LAVALINK_URI", "http://127.0.0.1:2333")
 LAVALINK_PASSWORD = os.getenv("LAVALINK_PASSWORD", "youshallnotpass")
-LAVALINK_SEARCH = os.getenv("LAVALINK_SEARCH", "ytsearch")  # search prefix for plain song names
-LAVALINK_FALLBACK = os.getenv("LAVALINK_SEARCH_FALLBACK", "scsearch")  # used when the first search finds nothing ("" = off)
+LAVALINK_SEARCH = os.getenv("LAVALINK_SEARCH", "scsearch")  # search prefix for plain song names
+LAVALINK_FALLBACK = os.getenv("LAVALINK_SEARCH_FALLBACK", "")  # used when the first search finds nothing ("" = off)
 COLOR = 0x2B2D31  # neutral dark like the video (the embed bar blends into the background)
 HELP_EMOJI = "<:info:1560262940664406156>"  # help title emoji
 BRAND = "Z7 Esports"  # help panel name
@@ -1020,7 +1020,7 @@ def friendly_err(e):
         return str(e)
     if isinstance(e, wavelink.InvalidNodeException):
         return "The music server (Lavalink) is offline.\n💡 Owner: run the `doctor` command."
-    return f"Could not load song: `{(str(e) or type(e).__name__)[:160]}`"
+    return f"Could not load song: `{(str(e) or type(e).__name__)[:500]}`"
 
 
 @dataclass

@@ -2,7 +2,7 @@
 # The password below must match LAVALINK_PASSWORD in ../.env  (change it!).
 server:
   port: 26733
-  address: http://fi21.bot-hosting.cloud
+  address: 0.0.0.0
 
 lavalink:
   plugins:
