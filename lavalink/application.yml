@@ -1,8 +1,8 @@
 # Lavalink v4.2+ server config for Auralis.
 # The password below must match LAVALINK_PASSWORD in ../.env  (change it!).
 server:
-  port: 2333
-  address: 0.0.0.0
+  port: 26733
+  address: http://fi21.bot-hosting.cloud
 
 lavalink:
   plugins:
@@ -10,10 +10,12 @@ lavalink:
     # Check https://github.com/lavalink-devs/youtube-source/releases for a newer version.
     - dependency: "dev.lavalink.youtube:youtube-plugin:1.18.2"
       snapshot: false
-    # Optional: Spotify/Apple Music/Deezer link support (needs its own keys):
-    # - dependency: "com.github.topi314.lavasrc:lavasrc-plugin:<version>"
+    # Spotify / Deezer / Apple Music link & search support (LavaSrc):
+    - dependency: "com.github.topi314.lavasrc:lavasrc-plugin:4.8.3"
+      repository: "https://maven.lavalink.dev/releases"
+      snapshot: false
   server:
-    password: "youshallnotpass"
+    password: "NzFTSDtEAaqcA70jyGYUhRSN"
     sources:
       youtube: false   # disabled on purpose: the plugin above handles YouTube
       bandcamp: true
@@ -46,6 +48,32 @@ lavalink:
     gc-warnings: true
 
 plugins:
+  lavasrc:
+    providers:
+      # SoundCloud first (works out of the box with no login/ARL).
+      # To use Deezer audio instead, uncomment dzisrc/dzsearch below, set sources.deezer: true, and paste your Deezer ARL cookie.
+      # - "dzisrc:%ISRC%"
+      # - "dzsearch:%QUERY%"
+      - "scsearch:%QUERY%"
+      - "ytmsearch:%QUERY%"
+      - "ytsearch:%QUERY%"
+    sources:
+      spotify: true
+      applemusic: false
+      deezer: false
+      yandexmusic: false
+    spotify:
+      clientId: "cc90bc0c439b440aa7eae5b4abad2b0e"
+      clientSecret: "4e5636cd83fd4312a74973876bf60148"
+      countryCode: "IN"
+      playlistLoadLimit: 6
+      albumLoadLimit: 6
+      resolveArtistsInSearch: true
+      localFiles: false
+    deezer:
+      arl: "YOUR_DEEZER_ARL_COOKIE_HERE"
+      formats: ["FLAC", "MP3_320", "MP3_256", "MP3_128", "AAC_64"]
+
   youtube:
     enabled: true
     allowSearch: true
