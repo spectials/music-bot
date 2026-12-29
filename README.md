@@ -1,22 +1,32 @@
-# Auralis (Python) — Music + Owner bot
+# Z7 NEXUS / Auralis (Python) — Spotify-Only Music + Server Management Bot
 
-`auralis.py` (the bot) + `dashboard/` (website + dashboard, separate app). 80 commands, both prefix and slash.
+`auralis.py` (the bot) + `utils/spotify.py` & `utils/spotify_connect.py` (official Spotify Web API + Spotify Connect OAuth control server). Runs cleanly on **Bot-Hosting.net** or any Python 3.10+ host without mandatory Lavalink, YouTube, SoundCloud, or Google OAuth.
 
-## Setup (5 steps)
+## Spotify-Only Architecture (Free vs Premium)
 
-1. Install **Python 3.9+**.
-2. Open a terminal in this folder:
+- **Works for everyone (no Premium, no API credentials needed):**
+  - **Open in Spotify** & **Search on Spotify** link buttons on track, album, playlist, and search cards.
+  - **`/jam [spotify-jam-link]`** to share official Spotify Jam invite links created in Spotify with a **Join Spotify Jam** button.
+  - Public `oEmbed` title/thumbnail lookups for Spotify URLs.
+- **Requires `SPOTIFY_CLIENT_ID` (+ optional `SPOTIFY_CLIENT_SECRET`):**
+  - Rich song-name search, `/play` autocomplete, full album/playlist tracklists with pagination, artwork, attribution, and unavailable-track filtering.
+- **Requires Spotify Premium + `/connect`:**
+  - Remote playback control via the official **Spotify Connect Web API** (`/play`, `/pause`, `/resume`, `/skip`, `/previous`, `/seek`, `/volume`, `/loop`, `/shuffle`, `/nowplaying`, `/devices`) and the private browser control page (`SPOTIFY_CONNECT_PORT`).
+  - Non-Premium (Free) accounts receive Spotify's `403 PREMIUM_REQUIRED` notice cleanly alongside functional **Open in Spotify** / **Search on Spotify** buttons (never faking a "Playing" state).
+
+## Setup (Bot-Hosting.net / Local)
+
+1. Install **Python 3.10+**.
+2. Install dependencies:
    ```
    pip install -U -r requirements.txt
    ```
-3. Start a **Lavalink v4.2+ server** (it does all the searching and streaming; no FFmpeg / yt-dlp / Deno needed any more).
-   The `lavalink/` folder has a ready `application.yml` (with the YouTube plugin) and a `docker-compose.yml`:
-   ```
-   cd lavalink && docker compose up -d
-   ```
-   Without Docker: install Java 17+, download `Lavalink.jar` from the Lavalink releases page, put it next to `lavalink/application.yml` and run `java -jar Lavalink.jar`.
-4. Open `.env`, fill in `TOKEN=` and `OWNER_IDS=`. If you changed the Lavalink password or address, update `LAVALINK_PASSWORD=` / `LAVALINK_URI=` too (they must match `application.yml`).
-5. Run:
+3. Configure `.env` (copy `.env.example` -> `.env`):
+   - Set `TOKEN=` and `OWNER_IDS=`.
+   - Leave `LAVALINK_ENABLED=false` for pure Spotify-only operation (no Lavalink server required).
+   - Set `SPOTIFY_CLIENT_ID=` (and optional `SPOTIFY_CLIENT_SECRET=`) from https://developer.spotify.com/dashboard.
+   - For `/connect` OAuth + private control page, set `SPOTIFY_CONNECT_PORT=8765`, `SPOTIFY_CONNECT_PUBLIC_URL=https://your-host-or-tunnel`, `SPOTIFY_REDIRECT_URI=https://your-host-or-tunnel/spotify/callback`, and `SPOTIFY_TOKEN_SECRET=<random-secret>`, and add that exact Redirect URI in your Spotify Developer App settings.
+4. Start command on Bot-Hosting.net:
    ```
    python auralis.py
    ```
@@ -31,18 +41,25 @@ When inviting the bot, it needs the `bot` + `applications.commands` scopes (`!in
 | `TOKEN` | Bot token (required) |
 | `OWNER_IDS` | Your user ID (for owner commands) |
 | `PREFIX` | Default prefix, currently `!` |
-| `LAVALINK_URI` | Address of the Lavalink server, default `http://127.0.0.1:2333` |
-| `LAVALINK_PASSWORD` | Lavalink password (same as in `lavalink/application.yml`) |
-| `LAVALINK_SEARCH` | Search prefix for song names: `ytsearch` (default), `ytmsearch` or `scsearch` |
-| `LAVALINK_SEARCH_FALLBACK` | Used if the first search finds nothing, default `scsearch` (empty = off) |
-| `AUTO_LAVALINK` | `1` (default) = if your main Lavalink goes down or its sound gets bad, the bot automatically switches to the best backup server and returns to your main when it is healthy again. `0` = off |
-| `BACKUP_LAVALINK` | Optional. YOUR OWN backup Lavalink servers, tried first: `http://host:2333\|password,https://host2\|password2` |
-| `AUTO_LAVALINK_LISTS` | Optional. Comma separated URLs of JSON lists of public Lavalink nodes (default `https://lavalink-list-api.pages.dev/nodes.json`) |
+| `SPOTIFY_CLIENT_ID` | Spotify Developer app Client ID for Spotify API lookups & `/connect` OAuth |
+| `SPOTIFY_CLIENT_SECRET` | Optional Spotify Developer app Client Secret for app-level Client Credentials search |
+| `SPOTIFY_COUNTRY_CODE` | ISO country code for Spotify track availability (default `IN`) |
+| `SPOTIFY_REDIRECT_URI` | Exact OAuth callback URL registered in Spotify Dashboard (`.../spotify/callback`) |
+| `SPOTIFY_CONNECT_PUBLIC_URL` | Base URL for your private Spotify Connect control page (`http(s)://...`) |
+| `SPOTIFY_CONNECT_HOST` | Bind host for private Spotify Connect control web server (default `0.0.0.0`) |
+| `SPOTIFY_CONNECT_PORT` | Bind port for private Spotify Connect control web server (default `8765`) |
+| `SPOTIFY_TOKEN_SECRET` | Signing secret for private control links & OAuth PKCE state (recommended in production) |
+| `LAVALINK_ENABLED` | `false` (default) — Spotify-only mode; no Lavalink connection attempts or Google OAuth |
+| `LAVALINK_URI` | Optional Lavalink server address (only used if `LAVALINK_ENABLED=true`) |
+| `LAVALINK_PASSWORD` | Optional Lavalink password |
+| `LAVALINK_SEARCH` | `spsearch` (Spotify-only search prefix) |
+| `LAVALINK_SEARCH_FALLBACK` | Empty by default (YouTube, SoundCloud, Deezer, Apple Music, Tidal removed) |
+| `AUTO_LAVALINK` | `0` when Lavalink is disabled |
 | `SUPPORT_URL` | Link for the `support` command |
 | `LOG_CHANNEL_ID` | Log channel for server join/leave and errors |
-| `DASHBOARD_LINK_URL` | Where your dashboard runs (`http://127.0.0.1:8080` or `https://music.your-domain.com`). Empty = no dashboard |
-| `RESTART_MODE` | `exec` (default: the bot restarts itself) or `exit` (just quit; use when your panel/systemd/docker restarts it) |
-| `DASHBOARD_LINK_KEY` | Secret shared with `dashboard/.env` (`LINK_KEY`) |
+| `DASHBOARD_LINK_URL` | Optional dashboard URL; empty = disabled |
+| `RESTART_MODE` | `exec` (default) or `exit` (recommended on panel hosts like Bot-Hosting.net) |
+| `DASHBOARD_LINK_KEY` | Optional secret shared with `dashboard/.env` (`LINK_KEY`) |
 
 ## Dashboard (separate folder)
 
@@ -72,7 +89,7 @@ If `data.json` gets corrupted, the bot saves it as `data.corrupt-<time>.json` an
 
 ## Main commands
 
-- **Music:** `!play <name/link>`, `skip`, `pause`, `queue`, `loop`, `shuffle`, `volume`, `seek`, `filter`, `lyrics`, `playnext`, `voteskip`, `247`
+- **Music & Spotify:** `/play <name/link>`, `/search`, `/connect`, `/devices`, `/jam [link]`, `/nowplaying`, `/pause`, `/resume`, `/skip`, `/previous`, `/volume`, `/loop`, `/shuffle`, `/seek`
 - **Personal:** `like`, `showliked`, `playliked`, `playlist save/load`, `profile`
 - **Server settings:** `prefix`, `dj`, `musicchannel`, `requestchannel`, `defaultvolume`, `announce`
 - **All commands:** `!help` (dropdown menu)
@@ -108,12 +125,12 @@ On start (or with `!icons sync`) the bot uploads any name it doesn't already hav
 `icons_extra/` has the leftover icons (numbers, chevrons etc.) - not uploaded automatically.
 Copy your own `.env` next to `auralis.py` (it is not included here).
 
-## Lavalink music system
+## Music Architecture
 
-All audio now goes through **Lavalink** (via `wavelink`). The old yt-dlp / FFmpeg / Spotify-API code has been removed.
+Music runs in **Spotify-only** mode via official Spotify Web API lookups (`utils/spotify.py`), official Spotify Connect device controls & private PKCE control web server (`utils/spotify_connect.py`), and `/jam` official invite sharing. Optional Lavalink remains off unless `LAVALINK_ENABLED=true`.
 
-- Song names are searched with `LAVALINK_SEARCH`; links and playlist links are loaded directly by Lavalink. Which sites work depends on the sources/plugins enabled in `lavalink/application.yml` (YouTube via the `youtube-source` plugin, SoundCloud, Bandcamp, Twitch, Vimeo and direct HTTP streams are on by default).
-- **Spotify links are no longer supported by the bot.** If you want them back, add the LavaSrc plugin to Lavalink - the bot needs no change.
+- **Spotify support (`utils/spotify.py` + LavaSrc):** Supports song name searches, track/album/playlist URLs, pagination, unavailable-track skipping, artist & album artwork attribution, and `Open in Spotify` buttons independently of YouTube/Google OAuth (requires `SPOTIFY_CLIENT_ID` + `SPOTIFY_CLIENT_SECRET`).
+- **Optional YouTube & Provider Safety (`utils/music_providers.py`):** YouTube is optional (`YOUTUBE_ENABLED=false` by default). Circuit breakers prevent repeated requests to failing providers (such as SoundCloud format errors) and duplicate queue entries.
 - Filters (`bassboost`, `nightcore`, `vaporwave`, `8d`, `karaoke`, `treble`, `vibrato`, `tremolo`) and `speed` are now Lavalink filters, so they apply instantly without restarting the song.
 - Volume goes up to 200% as before. Needs Lavalink **4.2.0+** (Discord's DAVE voice encryption) and `wavelink>=3.5.2`.
 - If Lavalink is down when the bot starts, the bot keeps retrying every 30 seconds.

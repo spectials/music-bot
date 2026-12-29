@@ -1,6 +1,8 @@
 .env
 __pycache__/
 *.pyc
-data/*.db
+data/*.db*
+data.json
+.gemini/
 *.sqlite*
 .pytest_cache/

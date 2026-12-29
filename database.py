@@ -1,160 +1,19 @@
-"""Async SQLite persistence layer for Z7 Nexus Bot."""
+"""Async SQLite storage for screenshot verification."""
 
 from __future__ import annotations
 
-import json
-import time
+import asyncio
+from contextlib import asynccontextmanager
 from pathlib import Path
-from typing import Any
+from typing import Any, AsyncIterator
 
 import aiosqlite
+
+from utils.image_forensics import ForensicReport, find_perceptual_match
 
 
 SCHEMA_SQL = """
 PRAGMA journal_mode = WAL;
-PRAGMA foreign_keys = ON;
-
-CREATE TABLE IF NOT EXISTS guild_settings (
-    guild_id INTEGER PRIMARY KEY,
-    prefix TEXT,
-    mod_log_channel_id INTEGER,
-    welcome_channel_id INTEGER,
-    welcome_message TEXT,
-    autorole_id INTEGER,
-    dj_role_id INTEGER,
-    music_247 INTEGER NOT NULL DEFAULT 0,
-    music_247_channel_id INTEGER,
-    updated_at INTEGER NOT NULL DEFAULT 0
-);
-
-CREATE TABLE IF NOT EXISTS warnings (
-    id INTEGER PRIMARY KEY AUTOINCREMENT,
-    guild_id INTEGER NOT NULL,
-    user_id INTEGER NOT NULL,
-    moderator_id INTEGER NOT NULL,
-    reason TEXT NOT NULL,
-    created_at INTEGER NOT NULL
-);
-
-CREATE TABLE IF NOT EXISTS mod_logs (
-    id INTEGER PRIMARY KEY AUTOINCREMENT,
-    guild_id INTEGER NOT NULL,
-    target_id INTEGER NOT NULL,
-    moderator_id INTEGER NOT NULL,
-    action TEXT NOT NULL,
-    reason TEXT NOT NULL,
-    duration_seconds INTEGER,
-    created_at INTEGER NOT NULL
-);
-
-CREATE TABLE IF NOT EXISTS giveaways (
-    id INTEGER PRIMARY KEY AUTOINCREMENT,
-    guild_id INTEGER NOT NULL,
-    channel_id INTEGER NOT NULL,
-    message_id INTEGER,
-    host_id INTEGER NOT NULL,
-    prize TEXT NOT NULL,
-    description TEXT,
-    winners_count INTEGER NOT NULL DEFAULT 1,
-    giveaway_type TEXT NOT NULL DEFAULT 'normal',
-    required_role_id INTEGER,
-    bypass_role_id INTEGER,
-    bonus_role_id INTEGER,
-    bonus_entries INTEGER NOT NULL DEFAULT 1,
-    min_account_age_days INTEGER NOT NULL DEFAULT 0,
-    min_server_days INTEGER NOT NULL DEFAULT 0,
-    starts_at INTEGER NOT NULL,
-    ends_at INTEGER NOT NULL,
-    paused INTEGER NOT NULL DEFAULT 0,
-    remaining_on_pause INTEGER,
-    ended INTEGER NOT NULL DEFAULT 0,
-    cancelled INTEGER NOT NULL DEFAULT 0,
-    winners_json TEXT NOT NULL DEFAULT '[]'
-);
-
-CREATE TABLE IF NOT EXISTS giveaway_entries (
-    giveaway_id INTEGER NOT NULL,
-    user_id INTEGER NOT NULL,
-    weight INTEGER NOT NULL DEFAULT 1,
-    entered_at INTEGER NOT NULL,
-    PRIMARY KEY (giveaway_id, user_id),
-    FOREIGN KEY (giveaway_id) REFERENCES giveaways(id) ON DELETE CASCADE
-);
-
-CREATE TABLE IF NOT EXISTS giveaway_blacklist (
-    guild_id INTEGER NOT NULL,
-    target_id INTEGER NOT NULL,
-    target_type TEXT NOT NULL DEFAULT 'user',
-    added_by INTEGER NOT NULL,
-    created_at INTEGER NOT NULL,
-    PRIMARY KEY (guild_id, target_id)
-);
-
-CREATE TABLE IF NOT EXISTS ticket_guild_config (
-    guild_id INTEGER PRIMARY KEY,
-    log_channel_id INTEGER,
-    transcript_channel_id INTEGER,
-    claim_lock INTEGER NOT NULL DEFAULT 1,
-    dm_transcript INTEGER NOT NULL DEFAULT 1,
-    ticket_counter INTEGER NOT NULL DEFAULT 0
-);
-
-CREATE TABLE IF NOT EXISTS ticket_panels (
-    id INTEGER PRIMARY KEY AUTOINCREMENT,
-    guild_id INTEGER NOT NULL,
-    name TEXT NOT NULL,
-    channel_id INTEGER,
-    message_id INTEGER,
-    title TEXT NOT NULL,
-    description TEXT NOT NULL,
-    color INTEGER NOT NULL DEFAULT 5793266,
-    mode TEXT NOT NULL DEFAULT 'buttons',
-    banner_url TEXT,
-    created_at INTEGER NOT NULL,
-    UNIQUE (guild_id, name)
-);
-
-CREATE TABLE IF NOT EXISTS ticket_panel_options (
-    id INTEGER PRIMARY KEY AUTOINCREMENT,
-    panel_id INTEGER NOT NULL,
-    label TEXT NOT NULL,
-    emoji TEXT,
-    description TEXT,
-    category_id INTEGER,
-    support_role_id INTEGER,
-    naming_format TEXT NOT NULL DEFAULT 'ticket-{num}-{user}',
-    welcome_message TEXT,
-    max_open_per_user INTEGER NOT NULL DEFAULT 2,
-    ask_reason INTEGER NOT NULL DEFAULT 1,
-    button_style TEXT NOT NULL DEFAULT 'primary',
-    FOREIGN KEY (panel_id) REFERENCES ticket_panels(id) ON DELETE CASCADE
-);
-
-CREATE TABLE IF NOT EXISTS tickets (
-    id INTEGER PRIMARY KEY AUTOINCREMENT,
-    guild_id INTEGER NOT NULL,
-    ticket_number INTEGER NOT NULL,
-    channel_id INTEGER NOT NULL UNIQUE,
-    panel_id INTEGER,
-    option_id INTEGER,
-    owner_id INTEGER NOT NULL,
-    claimed_by INTEGER,
-    status TEXT NOT NULL DEFAULT 'open',
-    priority TEXT NOT NULL DEFAULT 'medium',
-    reason TEXT,
-    created_at INTEGER NOT NULL,
-    closed_at INTEGER,
-    closed_by INTEGER
-);
-
-CREATE TABLE IF NOT EXISTS ticket_blacklist (
-    guild_id INTEGER NOT NULL,
-    user_id INTEGER NOT NULL,
-    reason TEXT,
-    added_by INTEGER NOT NULL,
-    created_at INTEGER NOT NULL,
-    PRIMARY KEY (guild_id, user_id)
-);
 
 CREATE TABLE IF NOT EXISTS ss_config (
     guild_id INTEGER PRIMARY KEY,
@@ -174,9 +33,11 @@ CREATE TABLE IF NOT EXISTS ss_verifications (
     user_id INTEGER NOT NULL,
     message_id INTEGER,
     channel_id INTEGER,
+    attachment_id INTEGER,
     attachment_url TEXT,
     sha256 TEXT NOT NULL,
     pixel_sha256 TEXT NOT NULL,
+    full_pixel_sha256 TEXT,
     dhash TEXT NOT NULL,
     ahash TEXT NOT NULL,
     width INTEGER NOT NULL,
@@ -194,37 +55,37 @@ CREATE TABLE IF NOT EXISTS ss_verifications (
 CREATE INDEX IF NOT EXISTS idx_ss_guild_user ON ss_verifications(guild_id, user_id, status);
 CREATE INDEX IF NOT EXISTS idx_ss_guild_sha ON ss_verifications(guild_id, sha256);
 CREATE INDEX IF NOT EXISTS idx_ss_guild_pxsha ON ss_verifications(guild_id, pixel_sha256);
+CREATE INDEX IF NOT EXISTS idx_ss_guild_id ON ss_verifications(guild_id, id);
+"""
 
-CREATE TABLE IF NOT EXISTS reminders (
-    id INTEGER PRIMARY KEY AUTOINCREMENT,
-    user_id INTEGER NOT NULL,
-    channel_id INTEGER NOT NULL,
-    guild_id INTEGER,
-    message TEXT NOT NULL,
-    due_at INTEGER NOT NULL,
-    completed INTEGER NOT NULL DEFAULT 0
-);
+INSERT_SUBMISSION = """
+INSERT INTO ss_verifications (
+    guild_id, user_id, channel_id, message_id, attachment_id, attachment_url,
+    sha256, pixel_sha256, full_pixel_sha256, dhash, ahash, width, height,
+    image_format, ela_mean, ela_max_block, detected_software, status,
+    rejection_reason, created_at
+) VALUES (
+    :guild_id, :user_id, :channel_id, :message_id, :attachment_id, :attachment_url,
+    :sha256, :pixel_sha256, :full_pixel_sha256, :dhash, :ahash, :width, :height,
+    :image_format, :ela_mean, :ela_max_block, :detected_software, :status,
+    :rejection_reason, :created_at
+)
+"""
+
+EXACT_MATCH = """
+SELECT id, user_id, status FROM ss_verifications
+WHERE status IN ('verified', 'pending')
+  AND ((guild_id = ? AND sha256 = ?) OR (guild_id = ? AND full_pixel_sha256 = ?))
+LIMIT 1
 """
 
 
 class Database:
-    """Async SQLite database wrapper."""
-
     def __init__(self, db_path: Path) -> None:
         self.db_path = db_path
         self._conn: aiosqlite.Connection | None = None
-
-    async def connect(self) -> None:
-        self.db_path.parent.mkdir(parents=True, exist_ok=True)
-        self._conn = await aiosqlite.connect(self.db_path)
-        self._conn.row_factory = aiosqlite.Row
-        await self._conn.executescript(SCHEMA_SQL)
-        await self._conn.commit()
-
-    async def close(self) -> None:
-        if self._conn is not None:
-            await self._conn.close()
-            self._conn = None
+        # Other handlers must never interleave queries in a shared transaction.
+        self._lock = asyncio.Lock()
 
     @property
     def conn(self) -> aiosqlite.Connection:
@@ -232,49 +93,68 @@ class Database:
             raise RuntimeError("Database is not connected")
         return self._conn
 
+    async def connect(self) -> None:
+        self.db_path.parent.mkdir(parents=True, exist_ok=True)
+        self._conn = await aiosqlite.connect(self.db_path, timeout=2, isolation_level=None)
+        self._conn.row_factory = aiosqlite.Row
+        try:
+            await self.conn.executescript(SCHEMA_SQL)
+            async with self._transaction():
+                async with self.conn.execute("PRAGMA table_info(ss_verifications)") as cursor:
+                    columns = {row["name"] for row in await cursor.fetchall()}
+                # Existing 256px thumbnail hashes cannot establish full pixel equality.
+                if "full_pixel_sha256" not in columns:
+                    await self.conn.execute("ALTER TABLE ss_verifications ADD COLUMN full_pixel_sha256 TEXT")
+                if "attachment_id" not in columns:
+                    await self.conn.execute("ALTER TABLE ss_verifications ADD COLUMN attachment_id INTEGER")
+                await self.conn.execute(
+                    "CREATE INDEX IF NOT EXISTS idx_ss_full_pixels ON ss_verifications(guild_id, full_pixel_sha256)"
+                )
+                await self.conn.execute(
+                    "CREATE UNIQUE INDEX IF NOT EXISTS idx_ss_attachment ON ss_verifications(guild_id, attachment_id)"
+                )
+        except BaseException:
+            await self.close()
+            raise
+
+    async def close(self) -> None:
+        async with self._lock:
+            if self._conn is not None:
+                await self._conn.close()
+                self._conn = None
+
+    @asynccontextmanager
+    async def _transaction(self) -> AsyncIterator[None]:
+        """Take the SQLite writer lock before checking for duplicates, even across processes."""
+        async with self._lock:
+            try:
+                await self.conn.execute("BEGIN IMMEDIATE")
+                yield
+                await self.conn.commit()
+            except BaseException:
+                await self.conn.rollback()
+                raise
+
     async def execute(self, query: str, params: tuple[Any, ...] = ()) -> int:
-        async with self.conn.execute(query, params) as cursor:
-            await self.conn.commit()
+        async with self._lock, self.conn.execute(query, params) as cursor:
             return cursor.lastrowid or 0
 
-    async def fetchone(self, query: str, params: tuple[Any, ...] = ()) -> dict[str, Any] | None:
+    async def _fetchone(self, query: str, params: tuple[Any, ...]) -> dict[str, Any] | None:
         async with self.conn.execute(query, params) as cursor:
             row = await cursor.fetchone()
             return dict(row) if row is not None else None
 
+    async def fetchone(self, query: str, params: tuple[Any, ...] = ()) -> dict[str, Any] | None:
+        async with self._lock:
+            return await self._fetchone(query, params)
+
     async def fetchall(self, query: str, params: tuple[Any, ...] = ()) -> list[dict[str, Any]]:
-        async with self.conn.execute(query, params) as cursor:
-            rows = await cursor.fetchall()
-            return [dict(r) for r in rows]
+        async with self._lock, self.conn.execute(query, params) as cursor:
+            return [dict(row) for row in await cursor.fetchall()]
 
-    # ---- Guild settings helpers ----
-    async def ensure_guild(self, guild_id: int) -> dict[str, Any]:
-        row = await self.fetchone("SELECT * FROM guild_settings WHERE guild_id = ?", (guild_id,))
-        if row is not None:
-            return row
-        await self.execute(
-            "INSERT OR IGNORE INTO guild_settings (guild_id, updated_at) VALUES (?, ?)",
-            (guild_id, int(time.time())),
-        )
-        return await self.fetchone("SELECT * FROM guild_settings WHERE guild_id = ?", (guild_id,)) or {}
-
-    async def get_prefix(self, guild_id: int | None, default_prefix: str) -> str:
-        if guild_id is None:
-            return default_prefix
-        row = await self.fetchone("SELECT prefix FROM guild_settings WHERE guild_id = ?", (guild_id,))
-        if row and row.get("prefix"):
-            return str(row["prefix"])
-        return default_prefix
-
-    async def set_prefix(self, guild_id: int, prefix: str) -> None:
-        await self.ensure_guild(guild_id)
-        await self.execute(
-            "UPDATE guild_settings SET prefix = ?, updated_at = ? WHERE guild_id = ?",
-            (prefix, int(time.time()), guild_id),
-        )
-
-    # ---- SS Verification helpers ----
-    async def get_ss_config(self, guild_id: int, default_required: int = 4, default_keyword: str = "z7esports.in") -> dict[str, Any]:
+    async def get_ss_config(
+        self, guild_id: int, default_required: int = 4, default_keyword: str = "z7esports.in"
+    ) -> dict[str, Any]:
         row = await self.fetchone("SELECT * FROM ss_config WHERE guild_id = ?", (guild_id,))
         if row is not None:
             return row
@@ -291,29 +171,101 @@ class Database:
         )
         return int(row["cnt"]) if row else 0
 
-    # ---- Ticket counter helper ----
-    async def next_ticket_number(self, guild_id: int) -> int:
-        await self.execute(
-            "INSERT OR IGNORE INTO ticket_guild_config (guild_id) VALUES (?)",
-            (guild_id,),
-        )
-        await self.execute(
-            "UPDATE ticket_guild_config SET ticket_counter = ticket_counter + 1 WHERE guild_id = ?",
-            (guild_id,),
-        )
-        row = await self.fetchone(
-            "SELECT ticket_counter FROM ticket_guild_config WHERE guild_id = ?",
-            (guild_id,),
-        )
-        return int(row["ticket_counter"]) if row else 1
+    async def find_exact_match(
+        self, guild_id: int, sha256: str, full_pixel_sha256: str | None
+    ) -> dict[str, Any] | None:
+        return await self.fetchone(EXACT_MATCH, (guild_id, sha256, guild_id, full_pixel_sha256 or None))
 
-    # ---- JSON helper ----
-    @staticmethod
-    def parse_json_list(raw: str | None) -> list[Any]:
-        if not raw:
-            return []
-        try:
-            data = json.loads(raw)
-            return data if isinstance(data, list) else []
-        except json.JSONDecodeError:
-            return []
+    async def record_submission(self, values: dict[str, Any]) -> tuple[dict[str, Any], bool]:
+        """Return the saved submission and whether this was the first delivery."""
+        guild_id = values["guild_id"]
+        async with self._transaction():
+            if values["attachment_id"] is not None:
+                previous = await self._fetchone(
+                    "SELECT * FROM ss_verifications WHERE guild_id = ? AND attachment_id = ?",
+                    (guild_id, values["attachment_id"]),
+                )
+                if previous is not None:
+                    return previous, False
+
+            exact = await self._fetchone(
+                EXACT_MATCH,
+                (guild_id, values["sha256"], guild_id, values["full_pixel_sha256"] or None),
+            )
+            if exact:
+                values = {
+                    **values,
+                    "status": "rejected",
+                    "rejection_reason": "An identical screenshot was already submitted in this server.",
+                }
+
+            async with self.conn.execute(INSERT_SUBMISSION, values) as cursor:
+                row = await self._fetchone("SELECT * FROM ss_verifications WHERE id = ?", (cursor.lastrowid,))
+            assert row is not None
+            return row, True
+
+    async def review_submission(
+        self, guild_id: int, submission_id: int, reviewer_id: int, approve: bool
+    ) -> dict[str, Any] | None:
+        """Only one moderator can resolve a pending submission in its own guild."""
+        async with self._transaction():
+            async with self.conn.execute(
+                """
+                UPDATE ss_verifications SET status = ?, reviewed_by = ?, rejection_reason = ?
+                WHERE guild_id = ? AND id = ? AND status = 'pending'
+                """,
+                (
+                    "verified" if approve else "rejected",
+                    reviewer_id,
+                    None if approve else "Rejected by staff.",
+                    guild_id,
+                    submission_id,
+                ),
+            ) as cursor:
+                if not cursor.rowcount:
+                    return None
+            return await self._fetchone("SELECT * FROM ss_verifications WHERE id = ?", (submission_id,))
+
+    async def find_similar(
+        self,
+        guild_id: int,
+        report: ForensicReport,
+        max_distance: int,
+        *,
+        exclude_id: int | None = None,
+    ) -> tuple[dict[str, Any] | None, int]:
+        """Return an advisory thumbnail or perceptual match in bounded batches."""
+        skip = exclude_id or 0
+        if report.pixel_sha256:
+            thumbnail = await self.fetchone(
+                """
+                SELECT id, user_id, dhash, ahash FROM ss_verifications
+                WHERE guild_id = ? AND pixel_sha256 = ? AND id != ? AND status IN ('verified', 'pending')
+                LIMIT 1
+                """,
+                (guild_id, report.pixel_sha256, skip),
+            )
+            if thumbnail:
+                thumbnail["thumbnail_match"] = True
+                return thumbnail, 0
+
+        best_row, best_distance = None, 999
+        last_id = 0
+        while True:
+            rows = await self.fetchall(
+                """
+                SELECT id, user_id, dhash, ahash FROM ss_verifications
+                WHERE guild_id = ? AND id > ? AND id != ? AND status IN ('verified', 'pending')
+                ORDER BY id LIMIT 512
+                """,
+                (guild_id, last_id, skip),
+            )
+            if not rows:
+                break
+            last_id = rows[-1]["id"]
+            near, distance = await asyncio.to_thread(find_perceptual_match, report, rows, max_distance)
+            if near and distance < best_distance:
+                best_row, best_distance = near, distance
+                if distance == 0:
+                    break
+        return best_row, best_distance

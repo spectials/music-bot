@@ -1,24 +1,21 @@
-"""Image forensic analysis engine for SS Verification.
-
-Inspects raw bytes, EXIF/XMP/PNG metadata, exact cryptographic hashes,
-perceptual hashes (dHash/aHash), Error Level Analysis (ELA) tampering scores,
-and mobile screenshot structural heuristics using pure Pillow + Python stdlib.
-"""
+"""Separate unreadable uploads, staff review signals and image diagnostics."""
 
 from __future__ import annotations
 
 import hashlib
 import io
-import math
 import re
+import struct
+from xml.etree import ElementTree
 from dataclasses import dataclass, field
 from typing import Iterable
 
-from PIL import ExifTags, Image, ImageChops, ImageStat
+from PIL import Image, ImageChops, ImageStat
+
+MAX_PIXELS = 16_000_000
 
 EDITING_SOFTWARE_SIGNATURES: tuple[str, ...] = (
     "photoshop",
-    "adobe",
     "gimp",
     "picsart",
     "canva",
@@ -43,10 +40,11 @@ EDITING_SOFTWARE_SIGNATURES: tuple[str, ...] = (
     "sketchbook",
 )
 
-XMP_CREATOR_RE = re.compile(
-    rb"(?:xmp:CreatorTool|tiff:Software|photoshop:[A-Za-z]+|stEvt:softwareAgent)[^>]*>([^<]+)<",
+EDITOR_NAME = re.compile(
+    r"(?<![a-z])(?:" + "|".join(map(re.escape, EDITING_SOFTWARE_SIGNATURES)) + r")(?![a-z])",
     re.IGNORECASE,
 )
+SOFTWARE_FIELDS = {"software", "creatortool", "softwareagent"}
 
 
 @dataclass(frozen=True)
@@ -69,6 +67,7 @@ class ForensicReport:
     suspicious_reasons: list[str] = field(default_factory=list)
     hard_reject_reasons: list[str] = field(default_factory=list)
     metadata_summary: dict[str, str] = field(default_factory=dict)
+    full_pixel_sha256: str | None = None
 
     @property
     def risk_level(self) -> str:
@@ -81,7 +80,9 @@ class ForensicReport:
 
 def hamming_distance_hex(hex_a: str, hex_b: str) -> int:
     """Return Hamming distance between two equal-length hex hash strings."""
-    if not hex_a or not hex_b or len(hex_a) != len(hex_b):
+    if not isinstance(hex_a, str) or not isinstance(hex_b, str) or len(hex_a) != len(hex_b):
+        return 64
+    if not re.fullmatch(r"[a-fA-F0-9]{1,16}", hex_a) or not re.fullmatch(r"[a-fA-F0-9]{1,16}", hex_b):
         return 64
     xor_val = int(hex_a, 16) ^ int(hex_b, 16)
     return xor_val.bit_count()
@@ -120,11 +121,12 @@ def compute_ahash(img: Image.Image, hash_size: int = 8) -> str:
 
 def compute_ela(rgb_img: Image.Image, quality: int = 90) -> tuple[float, float, float]:
     """Perform Error Level Analysis and return (mean_diff, max_block_diff, anomaly_ratio)."""
-    # Normalize extreme resolutions so ELA runtime stays fast and consistent.
+    # Avoid copying the full-resolution image just to downscale it.
     work = rgb_img
     if max(work.size) > 1200:
-        work = work.copy()
-        work.thumbnail((1200, 1200), Image.Resampling.LANCZOS)
+        scale = 1200 / max(work.size)
+        size = tuple(max(1, round(n * scale)) for n in work.size)
+        work = work.resize(size, Image.Resampling.LANCZOS, reducing_gap=2.0)
 
     buf = io.BytesIO()
     work.save(buf, format="JPEG", quality=quality)
@@ -135,7 +137,7 @@ def compute_ela(rgb_img: Image.Image, quality: int = 90) -> tuple[float, float, 
     stat = ImageStat.Stat(diff)
     mean_diff = sum(stat.mean) / 3.0
 
-    # Grid block analysis (8x8 blocks) to detect localized paste/text-edit tampering.
+    # Text edges and ordinary recompression can also produce local spikes.
     w, h = diff.size
     cols, rows = 8, 8
     bw = max(1, w // cols)
@@ -152,7 +154,6 @@ def compute_ela(rgb_img: Image.Image, quality: int = 90) -> tuple[float, float, 
             block_means.append(sum(crop_stat.mean) / 3.0)
 
     max_block = max(block_means) if block_means else mean_diff
-    # Compute robust median block error to see if one small area spikes (pasted edit).
     sorted_blocks = sorted(block_means)
     median_block = sorted_blocks[len(sorted_blocks) // 2] if sorted_blocks else mean_diff
     anomaly_ratio = max_block / max(median_block, 0.75)
