@@ -16,9 +16,17 @@ from discord.ext import commands
 from utils.checks import can_review, is_admin_or_owner, is_mod
 from utils.embeds import COLOR_GOLD, error_embed, info_embed, make_embed, success_embed, warning_embed
 from utils.image_forensics import ForensicReport, analyze_screenshot
-from utils.proof import read_proof
 
 log = logging.getLogger(__name__)
+
+try:
+    from utils.proof import read_proof
+except ModuleNotFoundError as exc:
+    if exc.name != "utils.proof":
+        raise
+    read_proof = None
+    log.warning("Missing utils/proof.py. Routing screenshots to staff review until the full bot is deployed.")
+
 MAX_BYTES = 15 * 1024 * 1024
 DOWNLOAD_TIMEOUT = 10
 ANALYSIS_TIMEOUT = 20
@@ -56,6 +64,8 @@ def inspect_image(raw: bytes, target: str, threshold: float) -> Inspection:
     report = analyze_screenshot(raw, ela_suspicious_threshold=threshold)
     if report.hard_reject_reasons:
         return Inspection(report, None)
+    if read_proof is None:
+        return Inspection(report, "Automatic text reading is unavailable. Staff will check the profile.")
     try:
         issue = read_proof(raw, target)
     except Exception:

@@ -59,6 +59,24 @@ async def configure(bot, required=4):
     return bot.get_cog("SS Verification")
 
 
+def test_missing_proof_module_loads_commands_and_requires_review(tmp_path):
+    async def run():
+        async with VerificationBot(BotConfig(tmp_path / "bot.db")) as bot:
+            with patch.dict("sys.modules", {"utils.proof": None}):
+                cog = await configure(bot, required=1)
+                assert bot.tree.get_command("ss-review") is not None
+                msg = channel_message(attachment(1, png()))
+                await cog.on_message(msg)
+                result = msg.reply.return_value.edit.await_args.kwargs["embed"]
+                assert "Staff review" in result.description
+                assert "0/1" in result.description
+                msg.author.add_roles.assert_not_awaited()
+                row = await bot.db.fetchone("SELECT status FROM ss_verifications")
+                assert row["status"] == "pending"
+
+    asyncio.run(run())
+
+
 def test_real_extension_and_attachment_recovery(tmp_path):
     async def run():
         async with VerificationBot(BotConfig(tmp_path / "bot.db")) as bot:
