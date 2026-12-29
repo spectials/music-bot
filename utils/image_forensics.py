@@ -6,9 +6,9 @@ import hashlib
 import io
 import re
 import struct
-from xml.etree import ElementTree
 from dataclasses import dataclass, field
 from typing import Iterable
+from xml.etree import ElementTree
 
 from PIL import Image, ImageChops, ImageStat
 
@@ -160,71 +160,82 @@ def compute_ela(rgb_img: Image.Image, quality: int = 90) -> tuple[float, float, 
     return round(mean_diff, 3), round(max_block, 3), round(anomaly_ratio, 3)
 
 
-def _extract_metadata(img: Image.Image, raw_bytes: bytes) -> tuple[dict[str, str], str | None, list[str]]:
+def _extract_metadata(img: Image.Image) -> tuple[dict[str, str], str | None, list[str]]:
+    """Only named software fields provide evidence of which tool wrote the file."""
     summary: dict[str, str] = {}
     flags: list[str] = []
-    detected_software: str | None = None
+    detected: str | None = None
 
-    # 1. PNG info / text chunks
-    for key, val in img.info.items():
-        if isinstance(val, (str, int, float)):
-            key_str = str(key)
-            val_str = str(val)[:200]
-            if key_str.lower() not in {"icc_profile", "photoshop"}:
-                summary[key_str] = val_str
-            lowered = f"{key_str} {val_str}".lower()
-            for sig in EDITING_SOFTWARE_SIGNATURES:
-                if sig in lowered:
-                    detected_software = val_str or sig
-                    flags.append(f"Image metadata mentions editing software: `{sig}`")
-                    break
+    def software(field: str, value: object) -> None:
+        nonlocal detected
+        if not isinstance(value, str):
+            return
+        value = " ".join(value[:200].split())
+        if not value:
+            return
+        summary[field] = value
+        if not detected and EDITOR_NAME.search(value):
+            detected = value
 
-    # 2. EXIF tags
+    for key, value in img.info.items():
+        if isinstance(key, str) and key.lower().split(":")[-1] in SOFTWARE_FIELDS:
+            software(key, value)
+
     try:
         exif = img.getexif()
-        for tag_id, val in exif.items():
-            tag_name = str(ExifTags.TAGS.get(tag_id, tag_id))
-            val_str = str(val)[:200]
-            summary[tag_name] = val_str
-            lowered = f"{tag_name} {val_str}".lower()
-            for sig in EDITING_SOFTWARE_SIGNATURES:
-                if sig in lowered:
-                    detected_software = val_str or sig
-                    flags.append(f"EXIF tag `{tag_name}` indicates editor `{val_str}`")
-                    break
-    except Exception:
-        pass
+        software("EXIF Software", exif.get(305))
+        details = exif.get_ifd(34665) if 34665 in exif else {}
+        width = details.get(40962, exif.get(40962, exif.get(256)))
+        height = details.get(40963, exif.get(40963, exif.get(257)))
+        if isinstance(width, int) and isinstance(height, int) and (width, height) != img.size:
+            flags.append(f"EXIF dimensions {width}×{height} differ from the decoded image.")
+    except (KeyError, IndexError, ValueError, TypeError, OSError, SyntaxError, struct.error):
+        flags.append("EXIF data could not be read.")
 
-    # 3. Raw XMP/byte signature scan
-    for match in XMP_CREATOR_RE.finditer(raw_bytes):
-        creator = match.group(1).decode("utf-8", errors="ignore").strip()
-        if creator:
-            summary["XMP:Creator"] = creator[:200]
-            lowered = creator.lower()
-            for sig in EDITING_SOFTWARE_SIGNATURES:
-                if sig in lowered:
-                    detected_software = creator
-                    flags.append(f"XMP metadata indicates editor `{creator}`")
-                    break
+    xmp = img.info.get("xmp") or img.info.get("XML:com.adobe.xmp")
+    if isinstance(xmp, (bytes, str)) and len(xmp) <= 256 * 1024:
+        if isinstance(xmp, bytes):
+            xmp = xmp.decode("utf-8", errors="replace")
+        if "<!DOCTYPE" not in xmp:
+            try:
+                root = ElementTree.fromstring(xmp)
+            except (ElementTree.ParseError, ValueError):
+                flags.append("XMP data could not be read.")
+            else:
+                for node in root.iter():
+                    for tag, value in [(node.tag, node.text), *node.attrib.items()]:
+                        name = tag.rsplit("}", 1)[-1]
+                        if name.lower() in SOFTWARE_FIELDS:
+                            software(f"XMP {name}", value)
+    return summary, detected, flags
 
-    if detected_software is None:
-        raw_lower = raw_bytes[:131072].lower()
-        for sig in EDITING_SOFTWARE_SIGNATURES:
-            sig_bytes = sig.encode("ascii")
-            if sig_bytes in raw_lower:
-                detected_software = sig
-                flags.append(f"Embedded header signature matches `{sig}`")
-                break
 
-    # Check EXIF declared dimension mismatch (common after crop/re-save in some editors)
-    exif_w = summary.get("ExifImageWidth") or summary.get("ImageWidth")
-    exif_h = summary.get("ExifImageHeight") or summary.get("ImageLength")
-    if exif_w and exif_h and exif_w.isdigit() and exif_h.isdigit():
-        ew, eh = int(exif_w), int(exif_h)
-        if ew > 0 and eh > 0 and (ew != img.width or eh != img.height):
-            flags.append(f"EXIF dimensions ({ew}x{eh}) differ from actual image ({img.width}x{img.height})")
+def _hash_rgb(rgb: Image.Image) -> str:
+    """Hash the dimensions and every RGB pixel without another full image copy."""
+    digest = hashlib.sha256(struct.pack(">II", rgb.width, rgb.height))
+    rows = max(1, 262144 // rgb.width)
+    for top in range(0, rgb.height, rows):
+        with rgb.crop((0, top, rgb.width, min(top + rows, rgb.height))) as strip:
+            digest.update(strip.tobytes())
+    return digest.hexdigest()
 
-    return summary, detected_software, flags
+
+def _invalid(sha256: str, reason: str) -> ForensicReport:
+    return ForensicReport(
+        valid_image=False,
+        width=0,
+        height=0,
+        image_format="INVALID",
+        sha256=sha256,
+        pixel_sha256="",
+        dhash="",
+        ahash="",
+        ela_mean=0.0,
+        ela_max_block=0.0,
+        ela_anomaly_ratio=0.0,
+        detected_software=None,
+        hard_reject_reasons=[reason],
+    )
 
 
 def analyze_screenshot(
@@ -236,29 +247,19 @@ def analyze_screenshot(
     sha256 = hashlib.sha256(raw_bytes).hexdigest()
     try:
         with Image.open(io.BytesIO(raw_bytes)) as opened:
+            width, height = opened.size
+            if width * height > MAX_PIXELS:
+                return _invalid(sha256, "Image exceeds 16 megapixels. Upload a smaller screenshot.")
+            if min(width, height) < 100 or max(width, height) < 200:
+                return _invalid(sha256, "Image is too small to read. Upload the original screenshot.")
             img_format = (opened.format or "UNKNOWN").upper()
             opened.load()
+            meta_summary, detected_software, meta_flags = _extract_metadata(opened)
             rgb = opened.convert("RGB")
-            width, height = rgb.size
-            meta_summary, detected_software, meta_flags = _extract_metadata(opened, raw_bytes)
-    except Exception:
-        return ForensicReport(
-            valid_image=False,
-            width=0,
-            height=0,
-            image_format="INVALID",
-            sha256=sha256,
-            pixel_sha256="",
-            dhash="",
-            ahash="",
-            ela_mean=0.0,
-            ela_max_block=0.0,
-            ela_anomaly_ratio=0.0,
-            detected_software=None,
-            hard_reject_reasons=["File is not a valid readable image."],
-        )
+    except (OSError, ValueError, SyntaxError, Image.DecompressionBombError):
+        return _invalid(sha256, "File is not a readable image. Please upload a PNG or JPEG.")
 
-    # Normalized pixel hash catches identical screenshots re-encoded in a different wrapper.
+    # Preserve this thumbnail fingerprint only for comparing legacy submissions.
     norm_thumb = rgb.resize((256, 256), Image.Resampling.BILINEAR)
     pixel_sha256 = hashlib.sha256(norm_thumb.tobytes()).hexdigest()
 
@@ -270,32 +271,17 @@ def analyze_screenshot(
     suspicious: list[str] = []
 
     if detected_software:
-        hard_rejects.append(f"Edited image metadata detected (`{detected_software}`).")
+        suspicious.append(f"Software tag lists {detected_software}. Staff should check the screenshot.")
 
-    # Screenshot geometry sanity checks
-    if width < 280 or height < 450:
-        hard_rejects.append(f"Resolution `{width}x{height}` is too small for an authentic phone screenshot.")
-    elif width > height:
-        suspicious.append(f"Landscape aspect ratio (`{width}x{height}`); Instagram profile screenshots are normally portrait.")
-    else:
-        aspect = height / max(1, width)
-        if aspect < 1.35 or aspect > 2.65:
-            suspicious.append(f"Unusual aspect ratio `{aspect:.2f}` for a mobile screenshot (`{width}x{height}`).")
+    aspect = height / width
+    if aspect < 1.35 or aspect > 2.65:
+        meta_flags.append(f"Unusual aspect ratio {aspect:.2f}.")
 
-    # Flat/blank image detection
-    rgb_stat = ImageStat.Stat(rgb)
-    avg_stddev = sum(rgb_stat.stddev) / 3.0
-    if avg_stddev < 8.0:
-        hard_rejects.append("Image appears nearly blank or solid-color.")
+    if all(low == high for low, high in rgb.getextrema()):
+        hard_rejects.append("Image is a single solid color. Upload a screenshot of the profile.")
 
-    # ELA tampering checks
     if ela_max_block >= ela_suspicious_threshold or (ela_anomaly_ratio >= 5.5 and ela_max_block >= 8.0):
-        suspicious.append(
-            f"ELA tampering anomaly (mean={ela_mean}, peak_block={ela_max_block}, spike={ela_anomaly_ratio}x)."
-        )
-
-    if meta_flags and not detected_software:
-        suspicious.extend(meta_flags)
+        meta_flags.append(f"JPEG recompression difference (peak {ela_max_block}, spike {ela_anomaly_ratio}×).")
 
     return ForensicReport(
         valid_image=True,
@@ -304,6 +290,7 @@ def analyze_screenshot(
         image_format=img_format,
         sha256=sha256,
         pixel_sha256=pixel_sha256,
+        full_pixel_sha256=_hash_rgb(rgb),
         dhash=dhash,
         ahash=ahash,
         ela_mean=ela_mean,
@@ -329,7 +316,7 @@ def find_perceptual_match(
         d_dist = hamming_distance_hex(report.dhash, row.get("dhash", ""))
         a_dist = hamming_distance_hex(report.ahash, row.get("ahash", ""))
         combined_min = min(d_dist, a_dist)
-        avg_dist = math.floor((d_dist + a_dist) / 2)
+        avg_dist = (d_dist + a_dist) // 2
         if combined_min <= max_distance and avg_dist <= max_distance + 2:
             if avg_dist < best_dist:
                 best_dist = avg_dist

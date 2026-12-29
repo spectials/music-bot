@@ -1,136 +1,42 @@
-# Z7 NEXUS / Auralis (Python) — Spotify-Only Music + Server Management Bot
+# Z7 Nexus screenshot verification
 
-`auralis.py` (the bot) + `utils/spotify.py` & `utils/spotify_connect.py` (official Spotify Web API + Spotify Connect OAuth control server). Runs cleanly on **Bot-Hosting.net** or any Python 3.10+ host without mandatory Lavalink, YouTube, SoundCloud, or Google OAuth.
+The bot checks Instagram screenshots posted in a configured Discord channel or submitted with `/ss-verify`. Members earn a role after four verified screenshots by default.
 
-## Spotify-Only Architecture (Free vs Premium)
+## Installation
 
-- **Works for everyone (no Premium, no API credentials needed):**
-  - **Open in Spotify** & **Search on Spotify** link buttons on track, album, playlist, and search cards.
-  - **`/jam [spotify-jam-link]`** to share official Spotify Jam invite links created in Spotify with a **Join Spotify Jam** button.
-  - Public `oEmbed` title/thumbnail lookups for Spotify URLs.
-- **Requires `SPOTIFY_CLIENT_ID` (+ optional `SPOTIFY_CLIENT_SECRET`):**
-  - Rich song-name search, `/play` autocomplete, full album/playlist tracklists with pagination, artwork, attribution, and unavailable-track filtering.
-- **Requires Spotify Premium + `/connect`:**
-  - Remote playback control via the official **Spotify Connect Web API** (`/play`, `/pause`, `/resume`, `/skip`, `/previous`, `/seek`, `/volume`, `/loop`, `/shuffle`, `/nowplaying`, `/devices`) and the private browser control page (`SPOTIFY_CONNECT_PORT`).
-  - Non-Premium (Free) accounts receive Spotify's `403 PREMIUM_REQUIRED` notice cleanly alongside functional **Open in Spotify** / **Search on Spotify** buttons (never faking a "Playing" state).
+Use Python 3.10 or newer and run these commands from the project folder.
 
-## Setup (Bot-Hosting.net / Local)
-
-1. Install **Python 3.10+**.
-2. Install dependencies:
-   ```
-   pip install -U -r requirements.txt
-   ```
-3. Configure `.env` (copy `.env.example` -> `.env`):
-   - Set `TOKEN=` and `OWNER_IDS=`.
-   - Leave `LAVALINK_ENABLED=false` for pure Spotify-only operation (no Lavalink server required).
-   - Set `SPOTIFY_CLIENT_ID=` (and optional `SPOTIFY_CLIENT_SECRET=`) from https://developer.spotify.com/dashboard.
-   - For `/connect` OAuth + private control page, set `SPOTIFY_CONNECT_PORT=8765`, `SPOTIFY_CONNECT_PUBLIC_URL=https://your-host-or-tunnel`, `SPOTIFY_REDIRECT_URI=https://your-host-or-tunnel/spotify/callback`, and `SPOTIFY_TOKEN_SECRET=<random-secret>`, and add that exact Redirect URI in your Spotify Developer App settings.
-4. Start command on Bot-Hosting.net:
-   ```
-   python auralis.py
-   ```
-
-In the Discord Developer Portal > Bot page, turn ON **Message Content Intent** and **Server Members Intent**.
-When inviting the bot, it needs the `bot` + `applications.commands` scopes (`!invite` gives you that link).
-
-## `.env` options
-
-| Key | Purpose |
-|---|---|
-| `TOKEN` | Bot token (required) |
-| `OWNER_IDS` | Your user ID (for owner commands) |
-| `PREFIX` | Default prefix, currently `!` |
-| `SPOTIFY_CLIENT_ID` | Spotify Developer app Client ID for Spotify API lookups & `/connect` OAuth |
-| `SPOTIFY_CLIENT_SECRET` | Optional Spotify Developer app Client Secret for app-level Client Credentials search |
-| `SPOTIFY_COUNTRY_CODE` | ISO country code for Spotify track availability (default `IN`) |
-| `SPOTIFY_REDIRECT_URI` | Exact OAuth callback URL registered in Spotify Dashboard (`.../spotify/callback`) |
-| `SPOTIFY_CONNECT_PUBLIC_URL` | Base URL for your private Spotify Connect control page (`http(s)://...`) |
-| `SPOTIFY_CONNECT_HOST` | Bind host for private Spotify Connect control web server (default `0.0.0.0`) |
-| `SPOTIFY_CONNECT_PORT` | Bind port for private Spotify Connect control web server (default `8765`) |
-| `SPOTIFY_TOKEN_SECRET` | Signing secret for private control links & OAuth PKCE state (recommended in production) |
-| `LAVALINK_ENABLED` | `false` (default) — Spotify-only mode; no Lavalink connection attempts or Google OAuth |
-| `LAVALINK_URI` | Optional Lavalink server address (only used if `LAVALINK_ENABLED=true`) |
-| `LAVALINK_PASSWORD` | Optional Lavalink password |
-| `LAVALINK_SEARCH` | `spsearch` (Spotify-only search prefix) |
-| `LAVALINK_SEARCH_FALLBACK` | Empty by default (YouTube, SoundCloud, Deezer, Apple Music, Tidal removed) |
-| `AUTO_LAVALINK` | `0` when Lavalink is disabled |
-| `SUPPORT_URL` | Link for the `support` command |
-| `LOG_CHANNEL_ID` | Log channel for server join/leave and errors |
-| `DASHBOARD_LINK_URL` | Optional dashboard URL; empty = disabled |
-| `RESTART_MODE` | `exec` (default) or `exit` (recommended on panel hosts like Bot-Hosting.net) |
-| `DASHBOARD_LINK_KEY` | Optional secret shared with `dashboard/.env` (`LINK_KEY`) |
-
-## Dashboard (separate folder)
-
-The website + dashboard is **not inside the bot any more**. It lives in `dashboard/` and can run on the same machine or on another host.
-The bot connects out to it with `bridge.py`, so the bot host needs no open port.
-
+```sh
+python -m pip install -r requirements.txt
 ```
-cd dashboard
-python configure.py     # easy wizard (domain, Discord keys, links the bot's .env)
-python run.py
-```
-Full guide (Cloudflare / Caddy / nginx / Docker / split hosting / troubleshooting): `dashboard/README.md`.
 
-## On first run
+Install Tesseract with English language data on the machine running the bot. On Android with Termux, run `pkg install tesseract`. On a Debian or Ubuntu host, install `tesseract-ocr` and `tesseract-ocr-eng`. Check that `tesseract --list-langs` lists `eng`. If the host lacks Tesseract, submissions that need text recognition go to staff for review.
 
-- The bot uses only your own emojis (Discord application emojis). It never generates icons and never shows normal emojis. Names are listed in `ICON_NAMES.md`. You'll see `[icons]` in the terminal, including any names still missing.
-- Slash commands sync automatically (`[slash]`).
-- If music doesn't play, make sure Lavalink is running, then run the owner command `!doctor` (it shows whether the Lavalink node is connected).
+1. For a fresh install, copy `.env.example` to `.env` and set `TOKEN`. For an upgrade, keep the existing `.env` and SQLite database at `DATABASE_PATH`, which defaults to `data/nexus.db`. Run the bot from the same working directory as before.
+2. Enable Server Members Intent and Message Content Intent in the Discord Developer Portal. Give the bot View Channel, Read Message History, Send Messages and Embed Links in the upload and review channels. Give it Manage Roles and position its role above the reward role.
+3. Start with `python auralis.py`. Startup loads the verification extension, updates the existing database schema and syncs the screenshot commands globally.
+4. Use `/ss-setup` to select an upload channel, reward role, target username, screenshot count and optional private staff log. Use `/ss-panel` to post instructions. Existing servers can keep their configuration.
 
-## Files the bot creates itself (don't delete)
+## Using the bot
 
-- `data.json` — prefix, DJ role, liked songs, playlists, blacklist, settings
-- `queues.json` — lets the queue resume after a restart
-- `icons/` — custom icons
+- `/ss-verify` accepts a single image. The upload channel accepts up to four per message. Each image must be at most 15 MB and 16 megapixels. PNG and JPEG work best.
+- `/ss-status` shows verified, pending and rejected counts. Checking your own status retries a missing reward after a permission fix.
+- `/ss-check` lets moderators inspect a screenshot without recording it. Run the slash command for a private report.
+- `/ss-review` privately opens the oldest pending screenshot or a specific submission ID. Staff can also approve or reject from the log channel. Reviewers need Manage Messages, Manage Server, Administrator or a configured owner ID.
+- `/ss-reset` lets administrators clear a member’s progress and reward, or remove a specific submission by ID.
 
-If `data.json` gets corrupted, the bot saves it as `data.corrupt-<time>.json` and starts with a fresh file.
+All commands except `/ss-review` also support the configured text prefix, which defaults to `!`.
 
-## Main commands
+## How the decision works
 
-- **Music & Spotify:** `/play <name/link>`, `/search`, `/connect`, `/devices`, `/jam [link]`, `/nowplaying`, `/pause`, `/resume`, `/skip`, `/previous`, `/volume`, `/loop`, `/shuffle`, `/seek`
-- **Personal:** `like`, `showliked`, `playliked`, `playlist save/load`, `profile`
-- **Server settings:** `prefix`, `dj`, `musicchannel`, `requestchannel`, `defaultvolume`, `announce`
-- **All commands:** `!help` (dropdown menu)
+The local text reader looks for the target username in the profile header and the English **Following** button below the profile details. It checks visible text only. It cannot confirm who owns the Instagram account or whether the follow is still active.
 
-## New features
+- **Verified** means the visible proof passed, with no exact duplicate or editor flag.
+- **Pending** means the text is unclear, the reader is unavailable, or a file’s software field names an editor. The bot checks named PNG software fields, EXIF Software and XMP creation tools. A moderator makes the decision.
+- **Rejected** includes identical copies of verified or pending images and solid-color images. File errors include a reason and instructions to retry. The bot compares both file bytes and full-resolution RGB pixels, including dimensions. Older records keep their original fingerprints.
 
-**1. Permissions for config commands**
-- `prefix`, `dj`, `musicchannel`, `requestchannel`, `defaultvolume`, `announce`, `247`, `vcset` can only be used by people with **Manage Server** permission or the bot owner. Others get an error.
-- On the dashboard, only servers where the user has Manage Server are shown and accessible (the bot re-checks this on every action).
+Similar layouts, matching thumbnails, unusual image proportions, compression differences and missing metadata cannot independently reject a screenshot. The verification database stores fingerprints, findings, Discord attachment links and progress. Keep this database on persistent storage when updating the host.
 
-**2. Auto pause / resume when the VC is empty**
-- If no human member is left in the VC while a song is playing (only the bot), the song **pauses automatically**.
-- When a member joins the VC, the song **resumes automatically** from the same spot.
-- If someone paused manually with `pause`, it will not auto-resume when a member arrives.
-- If the VC is empty and someone starts a song from the dashboard/a command, it also pauses and waits for a member.
+## Tests
 
-**3. `vcset` - the bot's own voice channel**
-- `!vcset <voice channel mention / ID / channel link / name>` -> the bot joins that VC immediately and always stays there (it comes back after a restart, and also if someone disconnects/moves it).
-- `!vcset` -> view the current home VC. `!vcset off` -> remove it.
-- Only a voice channel from **this server** can be set. Links/IDs from other servers are rejected, and each server has its own setting.
-- With a home VC set, `play` only works for members of that VC (the bot won't move to another VC).
-- The dashboard also has a "Home voice channel" card.
-- The bot needs View Channel, Connect and Speak permissions in that VC.
-
-## Help panel (new style)
-
-`!help` now opens a modern container panel: **Choose a module...** dropdown -> the module's commands (pages) -> **Select a command...** dropdown for details. Buttons: Previous / Next / Home / Close, plus Invite / Support. This needs `discord.py>=2.7.1`.
-
-## Your custom icons (added)
-
-The `icons/` folder holds your emoji set, named for the bot (play.png, pause.png, err.png, ok.png, cat_music.png ...).
-On start (or with `!icons sync`) the bot uploads any name it doesn't already have as an application emoji.
-`icons_extra/` has the leftover icons (numbers, chevrons etc.) - not uploaded automatically.
-Copy your own `.env` next to `auralis.py` (it is not included here).
-
-## Music Architecture
-
-Music runs in **Spotify-only** mode via official Spotify Web API lookups (`utils/spotify.py`), official Spotify Connect device controls & private PKCE control web server (`utils/spotify_connect.py`), and `/jam` official invite sharing. Optional Lavalink remains off unless `LAVALINK_ENABLED=true`.
-
-- **Spotify support (`utils/spotify.py` + LavaSrc):** Supports song name searches, track/album/playlist URLs, pagination, unavailable-track skipping, artist & album artwork attribution, and `Open in Spotify` buttons independently of YouTube/Google OAuth (requires `SPOTIFY_CLIENT_ID` + `SPOTIFY_CLIENT_SECRET`).
-- **Optional YouTube & Provider Safety (`utils/music_providers.py`):** YouTube is optional (`YOUTUBE_ENABLED=false` by default). Circuit breakers prevent repeated requests to failing providers (such as SoundCloud format errors) and duplicate queue entries.
-- Filters (`bassboost`, `nightcore`, `vaporwave`, `8d`, `karaoke`, `treble`, `vibrato`, `tremolo`) and `speed` are now Lavalink filters, so they apply instantly without restarting the song.
-- Volume goes up to 200% as before. Needs Lavalink **4.2.0+** (Discord's DAVE voice encryption) and `wavelink>=3.5.2`.
-- If Lavalink is down when the bot starts, the bot keeps retrying every 30 seconds.
+Run `python -m pip install pytest` and `python -m pytest -q`. Tests use temporary databases and simulate Discord calls locally.
